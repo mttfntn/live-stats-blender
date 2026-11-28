@@ -45,13 +45,13 @@ Windows Blender: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`.
 - Isolated GUI Blender 5.3 on Windows (scratch profile): zip installs as `bl_ext.user_default.live_stats`; Whole PC blue bars; toggle → orange bars, `RAM 39 MB` / `VRAM 0.7 GB` matching `Memory: 39.2 MiB | VRAM: 0.7/31.4 GiB`; disable restores the theme color. Checked by screenshot.
 
 ## Release checklist
-1. Bump `version` in `live_stats/blender_manifest.toml` (README badges read it, the release and the `badges` branch).
+1. Bump `version` in `live_stats/blender_manifest.toml` (README badges read it and the release; the release job writes `.github/badges/size.json`).
 2. Run the tests locally. Commit and push to `main`. Confirm Tests is green (`gh run list`).
 3. `git tag -a vX.Y.Z -m "<notes>"`, then `git push origin vX.Y.Z`.
-4. Watch Release (`gh run watch`). Check `gh release view vX.Y.Z` has the zip, and the download-size badge updated.
+4. Watch Release (`gh run watch`). Check `gh release view vX.Y.Z` has the zip, and the download-size badge updated. `git pull` (the release adds the badge commit).
 
 ## Git and CI
-- Single branch `main`, remote `origin`. Plus `badges` (orphan, only `size.json`, force-pushed by the release job; **don't delete**). Small commits, clear messages. `.gitattributes` forces LF.
+- Single branch `main`, remote `origin`; no other branches. The release job commits `.github/badges/size.json` to `main` as `github-actions[bot]` (via `.github/scripts/update-size-badge.sh`, rebase + retry), so `git pull` after a release. Don't hand-edit that file. Small commits, clear messages. `.gitattributes` forces LF.
 - `tests.yml`: push to main, PRs, manual, and `workflow_call`. Blender 5.3.0 via `.github/scripts/get-blender.sh` (official server + 3 mirrors, curl retries, SHA-256 check); only the tarball is cached. Tests run twice: without `psutil` (`/proc` path) and with `psutil` (installed to a dir, `--python-use-system-env` + `PYTHONPATH`, `LIVE_STATS_EXPECT_PSUTIL=1` makes the test assert it was used). Build + `extension validate`. **No workflow artifacts**.
-- `release.yml`: on tag `v*.*.*` → reuses tests → fetches the tag object explicitly (checkout only gets the commit) → tag must equal the manifest version and be annotated → notes from the tag message → `gh release create --verify-tag` with the zip → `size.json` to `badges`.
+- `release.yml`: on tag `v*.*.*` → reuses tests → fetches the tag object explicitly (checkout only gets the commit) → tag must equal the manifest version and be annotated → notes from the tag message → `gh release create --verify-tag` with the zip → size to `.github/badges/size.json` on `main` (job-token pushes don't trigger Tests).
 - `dist/` and `*.zip` are gitignored.

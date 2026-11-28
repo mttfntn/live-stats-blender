@@ -25,8 +25,10 @@ A Blender add-on (extension format) that draws small CPU, RAM, GPU, VRAM and GPU
 | `tests/snapshot.py` | Behaviour snapshot: dumps what the bars show for every scenario and setting to JSON, to compare two versions of the code |
 | `build.py` | Builds `dist/live_stats-<version>.zip` (manifest + module + LICENSE) |
 | `.github/workflows/tests.yml` | CI: tests on Blender 5.3.0 without and with `psutil`, build and validate the package |
-| `.github/workflows/release.yml` | Release: on a `vX.Y.Z` tag, test, build, publish a GitHub release, update the download-size badge |
+| `.github/workflows/release.yml` | Release: on a `vX.Y.Z` tag, test, build, publish a GitHub release, update the download-size badge on `main` |
 | `.github/scripts/get-blender.sh` | Downloads Blender 5.3.0 for CI with retries, mirrors and a checksum |
+| `.github/scripts/update-size-badge.sh` | Release step: writes the zip's size to `.github/badges/size.json` on `main` |
+| `.github/badges/size.json` | The download-size badge's data, written by the release job |
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | Bug report and feature request forms, pull request checklist |
 | `CONTRIBUTING.md`, `SECURITY.md` | How to contribute; how to report security problems privately |
 | `LICENSE` | GPL-3.0 text (also shipped in the zip) |
@@ -77,20 +79,20 @@ Then start Blender with the same `BLENDER_USER_*` variables and install the zip 
 
 ## How to make a release
 1. Bump `version` in `live_stats/blender_manifest.toml`.
-2. Nothing to change in `README.md`: the badges read GitHub, the manifest and the `badges` branch.
+2. Nothing to change in `README.md`: the badges read GitHub, the manifest and `.github/badges/size.json`.
 3. Run the tests locally. Commit and push to `main`. Wait for the Tests workflow to pass (`gh run list`).
 4. Create an **annotated** tag whose message is the release notes, and push it:
    ```bash
    git tag -a vX.Y.Z -m "What changed"
    git push origin vX.Y.Z
    ```
-5. The Release workflow tests again, checks that the tag matches the manifest version, builds the zip, publishes the release with the tag message as notes, and force-pushes `size.json` (the zip's size) to the `badges` branch. Check with `gh release view vX.Y.Z`.
+5. The Release workflow tests again, checks that the tag matches the manifest version, builds the zip, publishes the release with the tag message as notes, and commits the zip's size to `.github/badges/size.json` on `main` (`.github/scripts/update-size-badge.sh`). Pull afterwards (`git pull`), since that adds a commit. Check with `gh release view vX.Y.Z`.
 
 ## Bringing in updates from the original project
 Not applicable: this project is not a fork.
 
 ## Things to know
-- **Don't delete the `badges` branch.** It only holds `size.json` for the README's download-size badge (shields.io can't read release-download URLs). The release job rewrites it.
+- **`.github/badges/size.json` is written by the release job.** The README's download-size badge reads it (shields.io can't read release-download URLs). Don't edit or delete it by hand. After a release, `main` has one extra commit from `github-actions[bot]`, so pull before your next change.
 - **Theme colors are 8-bit.** Writing `wcol_progress.item` and reading it back gives a slightly different float (0.050 → 0.051). Compare with `_same_color`, not `==`. Every theme write marks the preferences as changed (`is_dirty`), so `_apply_color` writes only when the color really differs (tested).
 - **`AddonPreferences` doesn't support `prefs["key"] = value`** ("id properties not supported for this type"). Assign the property; its update callback will run.
 - **`ctypes.windll` is shared with every other add-on.** This module uses its own `ctypes.WinDLL("kernel32")` so setting `argtypes` can't break anyone else. `GetCurrentProcess` returns a pseudo-handle (-1), which needs `restype = HANDLE` or ctypes overflows.

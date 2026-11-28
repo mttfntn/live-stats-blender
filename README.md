@@ -2,7 +2,7 @@
 
 [![Blender](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmttfntn%2Flive-stats-blender%2Fmain%2Flive_stats%2Fblender_manifest.toml&query=%24.blender_version_min&label=Blender&color=E87D0D&logo=blender&logoColor=white)](https://www.blender.org/download/)
 [![Release](https://img.shields.io/github/v/release/mttfntn/live-stats-blender)](https://github.com/mttfntn/live-stats-blender/releases/latest)
-[![Download size](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmttfntn%2Flive-stats-blender%2Fbadges%2Fsize.json)](https://github.com/mttfntn/live-stats-blender/releases/latest)
+[![Download size](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmttfntn%2Flive-stats-blender%2Fmain%2F.github%2Fbadges%2Fsize.json)](https://github.com/mttfntn/live-stats-blender/releases/latest)
 [![Tests](https://github.com/mttfntn/live-stats-blender/actions/workflows/tests.yml/badge.svg)](https://github.com/mttfntn/live-stats-blender/actions/workflows/tests.yml)
 [![License](https://img.shields.io/github/license/mttfntn/live-stats-blender)](LICENSE)
 [![Language](https://img.shields.io/github/languages/top/mttfntn/live-stats-blender)](https://github.com/mttfntn/live-stats-blender)
