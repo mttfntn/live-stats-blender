@@ -287,6 +287,11 @@ def test_real_readers_on_this_machine():
     """The real readers must not raise, and give sane values or None."""
     m = mod()
     p = reset_prefs()
+    path = "windows" if m.IS_WIN else ("psutil" if m.psutil else "/proc")
+    print("    reader path:", path)
+    # CI runs once with psutil on PYTHONPATH and sets this to make sure that path really ran
+    if os.environ.get("LIVE_STATS_EXPECT_PSUTIL") == "1":
+        assert path == "psutil", path
     for source in ('SYSTEM', 'BLENDER'):
         p.source = source
         for _ in range(2):  # second sample has a CPU delta
