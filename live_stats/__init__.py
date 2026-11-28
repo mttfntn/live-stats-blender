@@ -1,14 +1,3 @@
-bl_info = {
-    "name": "Live Stats (CPU / RAM / GPU bars)",
-    "author": "Matteo Fontana",
-    "version": (1, 4, 0),
-    "blender": (4, 0, 0),
-    "location": "Status Bar",
-    "description": "Compact CPU, RAM, GPU, VRAM and GPU temperature bars in the status bar, "
-                   "for the whole PC or for Blender only",
-    "category": "System",
-}
-
 import os
 import re
 import sys
