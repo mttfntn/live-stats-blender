@@ -1,0 +1,88 @@
+name: Bug report
+description: Something does not work as described in the README
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check the [README](https://github.com/mttfntn/live-stats-blender#readme) first (especially "Good to know"), and whether an issue for the same problem already exists.
+
+  - type: input
+    id: blender
+    attributes:
+      label: Blender version
+      description: Help › About Blender. Live Stats supports Blender 5.3 only.
+      placeholder: "5.3.0"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Live Stats version
+      description: Shown in Edit › Preferences › Get Extensions › Live Stats
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      description: For example "NVIDIA GeForce RTX 4070", "AMD Radeon RX 7800", "Apple M2". GPU, VRAM and temperature bars need an NVIDIA GPU.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Which mode shows the problem (the icon before the bars)?
+      options:
+        - Whole PC
+        - Blender Only
+        - Both
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead. If a number looks wrong, say what Task Manager (or Blender's own status bar text) shows at the same time.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you clicked or changed, in order, starting from a new file if possible.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots
+      description: A screenshot of the status bar helps a lot. Drag images here.
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Error messages
+      description: Messages in the system console (Window › Toggle System Console on Windows), or any Blender error.
+      render: shell
