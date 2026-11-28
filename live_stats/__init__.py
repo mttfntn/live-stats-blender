@@ -1,7 +1,32 @@
+"""
+Live Stats: compact usage bars in Blender's status bar.
+
+Shows CPU, RAM, GPU, VRAM and GPU temperature as small progress bars at the
+right end of the status bar, measured either for the whole PC or for this
+Blender process only (switched with a button before the bars, or in the
+add-on preferences). The bar color follows the mode.
+
+How it fits together:
+- Readers (one small function per number) query the system through ctypes:
+  Windows kernel32 for CPU/RAM (or /proc or psutil elsewhere), NVIDIA's NVML
+  for GPU %, VRAM and temperature, Windows performance counters (PDH) for
+  Blender's own GPU % and VRAM, and Blender's status bar text
+  (Screen.statusbar_info) for Blender's own Memory and VRAM figures.
+- A persistent timer (_tick) calls _sample(), which runs only the readers the
+  visible bars need and builds _display, a list of (text, fill). It redraws
+  the status bar only when a shown text changed.
+- draw_status, appended to STATUSBAR_HT_header, only reads _display, so
+  drawing costs nothing.
+- Blender has no per-widget color, so the bar color is the theme's progress
+  bar color (wcol_progress.item), switched with the mode and restored when
+  the add-on is disabled.
+"""
+
 import os
 import re
 import sys
 import time
+import traceback
 import ctypes as _ct
 
 import bpy
@@ -65,9 +90,11 @@ if IS_WIN:
     _prev_sys_times = None
 
     def _ft(ft):
+        """FILETIME -> 100 ns ticks."""
         return (ft.hi << 32) | ft.lo
 
     def _sys_cpu():
+        """Whole-PC CPU use since the previous call, 0..1; None on the first call."""
         global _prev_sys_times
         if not _k32.GetSystemTimes(_ct.byref(_ft_idle), _ct.byref(_ft_kernel), _ct.byref(_ft_user)):
             return None
@@ -81,11 +108,13 @@ if IS_WIN:
         return 1.0 - (cur[0] - prev[0]) / d_total
 
     def _total_ram():
+        """Installed physical RAM in bytes, or None."""
         if not _k32.GlobalMemoryStatusEx(_ct.byref(_memstatus)):
             return None
         return _memstatus.ullTotalPhys
 
     def _sys_ram():
+        """Whole-PC RAM in use, 0..1, or None."""
         if not _k32.GlobalMemoryStatusEx(_ct.byref(_memstatus)):
             return None
         return _memstatus.dwMemoryLoad / 100.0
@@ -97,6 +126,7 @@ if IS_WIN:
         return _procmem.WorkingSetSize
 
     def _reset_sys_cpu():
+        """Forget the previous CPU sample, so the next delta starts fresh."""
         global _prev_sys_times
         _prev_sys_times = None
 
@@ -109,6 +139,7 @@ else:
     _prev_proc_stat = None
 
     def _sys_cpu():
+        """Whole-PC CPU use since the previous call, 0..1; None on the first call."""
         global _prev_proc_stat
         if psutil:
             return psutil.cpu_percent(None) / 100.0
@@ -124,6 +155,7 @@ else:
         return 1.0 - (idle - prev[0]) / (total - prev[1])
 
     def _meminfo():
+        """/proc/meminfo as {field: bytes}."""
         info = {}
         with open("/proc/meminfo") as f:
             for line in f:
@@ -132,6 +164,7 @@ else:
         return info
 
     def _total_ram():
+        """Installed physical RAM in bytes, or None."""
         if psutil:
             return psutil.virtual_memory().total
         try:
@@ -140,6 +173,7 @@ else:
             return None
 
     def _sys_ram():
+        """Whole-PC RAM in use, 0..1, or None."""
         if psutil:
             return psutil.virtual_memory().percent / 100.0
         try:
@@ -149,6 +183,7 @@ else:
             return None
 
     def _proc_ram_bytes():
+        """Blender's resident memory (RSS) in bytes, or None."""
         if psutil:
             return psutil.Process().memory_info().rss
         try:
@@ -158,6 +193,7 @@ else:
             return None
 
     def _reset_sys_cpu():
+        """Forget the previous CPU sample, so the next delta starts fresh."""
         global _prev_proc_stat
         _prev_proc_stat = None
         if psutil:
@@ -169,6 +205,7 @@ _prev_proc_cpu = None
 
 
 def _proc_cpu():
+    """Blender's CPU use since the previous call, 0..1 of all cores; None on the first call."""
     global _prev_proc_cpu
     t = os.times()
     cur = (t.user + t.system, time.perf_counter())
@@ -198,6 +235,7 @@ _nv_util, _nv_mem, _nv_temp = _NvUtil(), _NvMem(), _ct.c_uint()
 
 
 def _nvml_init():
+    """Load NVML and open GPU 0 once. True when NVIDIA stats are available."""
     global _nvml, _nvml_handle
     if _nvml is not None:
         return bool(_nvml)
@@ -227,6 +265,7 @@ def _nvml_init():
 
 
 def _nvml_shutdown():
+    """Release NVML; the next reader call loads it again."""
     global _nvml, _nvml_handle
     if _nvml:
         try:
@@ -238,6 +277,7 @@ def _nvml_shutdown():
 
 
 def _gpu_util():
+    """Whole-GPU utilization, 0..1, or None."""
     if _nvml_init() and _nvml.nvmlDeviceGetUtilizationRates(_nvml_handle, _ct.byref(_nv_util)) == 0:
         return _nv_util.gpu / 100.0
     return None
@@ -251,6 +291,7 @@ def _gpu_mem():
 
 
 def _gpu_temp():
+    """GPU temperature in degrees Celsius, or None."""
     if _nvml_init() and _nvml.nvmlDeviceGetTemperature(_nvml_handle, 0, _ct.byref(_nv_temp)) == 0:
         return float(_nv_temp.value)
     return None
@@ -278,6 +319,7 @@ _PDH_MORE_DATA = 0x800007D2
 
 
 def _pdh_open():
+    """Open the PDH query for this process's GPU memory and engine counters once (Windows only)."""
     global _pdh, _pdh_query, _pdh_mem, _pdh_eng
     if _pdh is not None:
         return bool(_pdh)
@@ -303,6 +345,7 @@ def _pdh_open():
 
 
 def _pdh_close():
+    """Close the PDH query; it is reopened when Blender Only mode needs it again."""
     global _pdh, _pdh_query, _pdh_mem, _pdh_eng
     if _pdh:
         try:
@@ -358,6 +401,7 @@ _RE_VRAM = re.compile(r"VRAM:\s*([\d.,]+)\s*/\s*([\d.,]+)\s*([KMGT]?i?B)")
 
 
 def _num(s):
+    """Parse a number that may use a decimal comma."""
     return float(s.replace(",", "."))
 
 
@@ -389,11 +433,13 @@ def _blender_reported():
 # ---------------------------------------------------------------------------
 
 def _prefs():
+    """This add-on's preferences, or None while it is not enabled."""
     addon = bpy.context.preferences.addons.get(__name__)
     return addon.preferences if addon else None
 
 
 def _theme_progress():
+    """The theme's progress bar colors, whose fill color the bars use."""
     return bpy.context.preferences.themes[0].user_interface.wcol_progress
 
 
@@ -428,12 +474,14 @@ def _apply_color(p=None):
 
 
 def _restore_color(p=None):
+    """Put the Whole PC color back into the theme (used when coloring is turned off or on disable)."""
     p = p or _prefs()
     if p is not None:
         _theme_progress().item = p.color_pc
 
 
 def _on_source_change(self, context):
+    """Measure changed: restart the CPU deltas, close PDH when leaving Blender Only, recolor, resample."""
     global _prev_proc_cpu, _last_texts
     _reset_sys_cpu()
     _prev_proc_cpu = None
@@ -445,6 +493,7 @@ def _on_source_change(self, context):
 
 
 def _on_color_change(self, context):
+    """A color setting changed: recolor (or restore the theme color) and redraw every area."""
     if self.color_bars:
         _apply_color(self)
     else:
@@ -455,6 +504,7 @@ def _on_color_change(self, context):
                 area.tag_redraw()
 
 
+# All settings, in Edit > Preferences > Add-ons > Live Stats. No docstring: it would become a tooltip.
 class LIVESTATS_Preferences(bpy.types.AddonPreferences):
     bl_idname = __name__
 
@@ -520,6 +570,7 @@ class LIVESTATS_Preferences(bpy.types.AddonPreferences):
         row.prop(self, "color_blender")
 
 
+# The button before the bars: flips Measure between Whole PC and Blender Only.
 class LIVESTATS_OT_toggle_source(bpy.types.Operator):
     bl_idname = "livestats.toggle_source"
     bl_label = "Toggle Live Stats Source"
@@ -538,10 +589,12 @@ class LIVESTATS_OT_toggle_source(bpy.types.Operator):
 # ---------------------------------------------------------------------------
 
 def _pct(label, f):
+    """("LABEL 27%", fill) for a 0..1 value."""
     return f"{label} {round(f * 100)}%", f
 
 
 def _size(label, used, total, always_gb=False):
+    """("LABEL 120 MB" or "LABEL 1.4 GB", share of total) for a size in bytes."""
     if used < GIB and not always_gb:
         text = f"{label} {used / 1024 ** 2:.0f} MB"
     else:
@@ -612,6 +665,7 @@ def _sample(p):
 
 
 def _tick():
+    """Timer callback: resample, redraw the status bar if a shown text changed, return the next interval."""
     global _display, _last_texts
     p = _prefs()
     if p is None:
@@ -642,6 +696,7 @@ def _tick():
 # ---------------------------------------------------------------------------
 
 def draw_status(self, context):
+    """Status bar draw callback: the toggle button and one bar per entry in _display."""
     if not _display:
         return
     p = _prefs()
@@ -664,18 +719,20 @@ def draw_status(self, context):
 # ---------------------------------------------------------------------------
 
 def _apply_color_deferred():
-    # Preferences/theme aren't fully available while add-ons register at startup
+    """One-shot timer after register: take the theme's own color on first run, then apply the mode color."""
+    # Deferred because preferences and theme aren't fully available while add-ons register at startup.
     try:
         p = _prefs()
         if p is not None:
             _capture_theme_color(p)
             _apply_color(p)
     except Exception:
-        pass
+        traceback.print_exc()
     return None
 
 
 def register():
+    """Register the classes, append the status bar draw callback, start the timers."""
     bpy.utils.register_class(LIVESTATS_Preferences)
     bpy.utils.register_class(LIVESTATS_OT_toggle_source)
     bpy.types.STATUSBAR_HT_header.append(draw_status)
@@ -685,6 +742,7 @@ def register():
 
 
 def unregister():
+    """Stop the timers, restore the theme color, remove the draw callback and classes, release NVML/PDH."""
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     if bpy.app.timers.is_registered(_apply_color_deferred):
@@ -694,7 +752,7 @@ def unregister():
         if p and p.color_bars:
             _restore_color(p)
     except Exception:
-        pass
+        traceback.print_exc()
     bpy.types.STATUSBAR_HT_header.remove(draw_status)
     bpy.utils.unregister_class(LIVESTATS_OT_toggle_source)
     bpy.utils.unregister_class(LIVESTATS_Preferences)
