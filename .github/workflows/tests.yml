@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:      # reused by release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Blender 5.3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender download
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-download
+          key: blender-5.3.0-linux-x64-tarball
+
+      - name: Get Blender 5.3.0
+        run: bash .github/scripts/get-blender.sh ~/blender-download ~/blender
+
+      - name: System libraries Blender needs (even headless)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 \
+            libxkbcommon0 libsm6 libgl1 libegl1 libglu1-mesa > /dev/null
+
+      # Scratch profile dirs so nothing reads or writes a real user profile.
+      # Blender's bundled Python has no psutil, so this run covers the /proc readers.
+      - name: Blender tests (without psutil)
+        env:
+          BLENDER_USER_CONFIG: ${{ runner.temp }}/profile/config
+          BLENDER_USER_SCRIPTS: ${{ runner.temp }}/profile/scripts
+          BLENDER_USER_EXTENSIONS: ${{ runner.temp }}/profile/extensions
+        run: ~/blender/blender --background --factory-startup --python tests/test_blender.py
+
+      # Same tests with psutil importable, which takes the psutil readers on Linux/macOS.
+      # psutil wheels are abi3, so a system-pip install works for Blender's Python.
+      - name: Blender tests (with psutil)
+        env:
+          BLENDER_USER_CONFIG: ${{ runner.temp }}/profile2/config
+          BLENDER_USER_SCRIPTS: ${{ runner.temp }}/profile2/scripts
+          BLENDER_USER_EXTENSIONS: ${{ runner.temp }}/profile2/extensions
+          LIVE_STATS_EXPECT_PSUTIL: "1"
+        run: |
+          python3 -m pip install --quiet --target "${{ runner.temp }}/pydeps" psutil
+          PYTHONPATH="${{ runner.temp }}/pydeps" ~/blender/blender --background --factory-startup \
+            --python-use-system-env --python tests/test_blender.py
+
+      # Build only to validate. The zip ships as a release asset (release.yml),
+      # not as a workflow artifact, so CI uses no artifact storage.
+      - name: Build and validate package
+        run: |
+          python3 build.py
+          ~/blender/blender --factory-startup --command extension validate dist/*.zip
