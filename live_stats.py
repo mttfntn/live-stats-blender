@@ -10,6 +10,7 @@ bl_info = {
 }
 
 import os
+import re
 import sys
 import time
 import ctypes as _ct
@@ -19,10 +20,6 @@ import bpy
 IS_WIN = sys.platform == "win32"
 GIB = 1024 ** 3
 _NCPU = os.cpu_count() or 1
-
-# Raw readings. Fractions are 0..1, sizes in bytes, None = unavailable.
-_stats = {"cpu": None, "ram": None, "ram_bytes": None, "gpu": None,
-          "vram": None, "vram_bytes": None, "temp": None}
 
 # What the status bar shows: list of (text, factor). Built in the timer so drawing stays trivial.
 _display = []
@@ -366,8 +363,6 @@ def _proc_gpu(want_util, want_mem):
 # Blender's own figures: the exact "Memory:" and "VRAM:" numbers its status bar shows
 # ---------------------------------------------------------------------------
 
-import re
-
 _UNITS = {"B": 1, "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4}
 _RE_MEM = re.compile(r"Memory:\s*([\d.,]+)\s*([KMGT]?i?B)")
 _RE_VRAM = re.compile(r"VRAM:\s*([\d.,]+)\s*/\s*([\d.,]+)\s*([KMGT]?i?B)")
@@ -413,6 +408,25 @@ def _theme_progress():
     return bpy.context.preferences.themes[0].user_interface.wcol_progress
 
 
+def _same_color(a, b):
+    """Theme colors are stored with 8 bits per channel, so compare at that precision."""
+    return all(abs(x - y) <= 0.5 / 255 for x, y in zip(a, b))
+
+
+def _capture_theme_color(p):
+    """On first run, take the theme's own progress color as the Whole PC color.
+
+    Only in Whole PC mode: in Blender Only mode the theme may already hold the
+    Blender Only color (an install from before this setting existed), so the default stays.
+    """
+    if p.pc_color_captured:
+        return
+    if p.source == 'SYSTEM':
+        # The update callback re-applies this same color, which _apply_color skips.
+        p.color_pc = tuple(_theme_progress().item)
+    p.pc_color_captured = True
+
+
 def _apply_color(p=None):
     """Blender has no per-widget color, so the bar color is the theme's progress color."""
     p = p or _prefs()
@@ -420,7 +434,7 @@ def _apply_color(p=None):
         return
     col = p.color_blender if p.source == 'BLENDER' else p.color_pc
     wcol = _theme_progress()
-    if tuple(wcol.item) != tuple(col):
+    if not _same_color(wcol.item, col):  # writing the theme marks the preferences as changed
         wcol.item = col
 
 
@@ -493,6 +507,8 @@ class LIVESTATS_Preferences(bpy.types.AddonPreferences):
         name="Blender Only", subtype='COLOR', size=4, min=0.0, max=1.0,
         default=(0.910, 0.490, 0.050, 1.0), update=_on_color_change,
     )
+    # Set once the theme's own progress color has been copied into color_pc.
+    pc_color_captured: bpy.props.BoolProperty(default=False, options={'HIDDEN'})
 
     def draw(self, context):
         col = self.layout.column()
@@ -545,65 +561,64 @@ def _size(label, used, total, always_gb=False):
 
 
 def _sample(p):
+    """Read what the visible bars need and return them as [(text, fill 0..1), ...]."""
     blender = p.source == 'BLENDER'
-    s = _stats
+    want_ram, want_gpu, want_vram = p.show_ram, p.show_gpu, p.show_vram
 
-    # CPU is always sampled so the delta stays fresh when the bar is re-enabled
-    s["cpu"] = _proc_cpu() if blender else _sys_cpu()
+    # CPU is always sampled, in both modes, so each delta stays fresh for a bar
+    # that is re-enabled or a mode that is switched to.
     if blender:
-        _sys_cpu()  # keep the system delta fresh too, for switching back
+        cpu = _proc_cpu()
+        _sys_cpu()
     else:
+        cpu = _sys_cpu()
         _proc_cpu()
-
-    want_gpu, want_vram = p.show_gpu, p.show_vram
-    vram_total = b_mem = b_vram = b_vram_total = None
-    if blender and (p.show_ram or want_vram):
-        # Prefer Blender's own figures so the bars match its status bar text exactly
-        try:
-            b_mem, b_vram, b_vram_total = _blender_reported()
-        except Exception:
-            b_mem = b_vram = b_vram_total = None
-
-    if p.show_ram:
-        if blender:
-            s["ram_bytes"] = b_mem if b_mem is not None else _proc_ram_bytes()
-            s["ram"] = None
-        else:
-            s["ram"], s["ram_bytes"] = _sys_ram(), None
-
-    if want_gpu or want_vram:
-        if blender:
-            need_pdh_vram = want_vram and b_vram is None
-            s["gpu"], pdh_vram = _proc_gpu(want_gpu, need_pdh_vram) if (want_gpu or need_pdh_vram) else (None, None)
-            if b_vram is not None:
-                s["vram_bytes"], vram_total = b_vram, b_vram_total
-            else:
-                s["vram_bytes"] = pdh_vram
-            s["vram"] = None
-        else:
-            s["gpu"] = _gpu_util() if want_gpu else None
-            used, total = _gpu_mem() if want_vram else (None, None)
-            s["vram"] = used / total if used is not None else None
-            s["vram_bytes"] = None
-    s["temp"] = _gpu_temp() if p.show_temp else None
 
     out = []
     if p.show_cpu:  # first sample has no delta yet; show 0 so the bars don't shift
-        out.append(_pct("CPU", s["cpu"] or 0.0))
-    if p.show_ram:
-        if blender and s["ram_bytes"] is not None:
-            out.append(_size("RAM", s["ram_bytes"], _total_ram()))
-        elif not blender and s["ram"] is not None:
-            out.append(_pct("RAM", s["ram"]))
-    if want_gpu and s["gpu"] is not None:
-        out.append(_pct("GPU", s["gpu"]))
-    if want_vram:
-        if blender and s["vram_bytes"] is not None:
-            out.append(_size("VRAM", s["vram_bytes"], vram_total or _gpu_mem()[1], always_gb=True))
-        elif not blender and s["vram"] is not None:
-            out.append(_pct("VRAM", s["vram"]))
-    if s["temp"] is not None:
-        out.append((f"TEMP {round(s['temp'])}°", s["temp"] / 100.0))
+        out.append(_pct("CPU", cpu or 0.0))
+
+    if blender:
+        # Prefer Blender's own figures so the bars match its status bar text exactly
+        b_mem = b_vram = b_vram_total = None
+        if want_ram or want_vram:
+            try:
+                b_mem, b_vram, b_vram_total = _blender_reported()
+            except Exception:
+                b_mem = b_vram = b_vram_total = None
+        ram_bytes = (b_mem if b_mem is not None else _proc_ram_bytes()) if want_ram else None
+        gpu = vram_bytes = None
+        if want_gpu or want_vram:
+            need_pdh_vram = want_vram and b_vram is None
+            if want_gpu or need_pdh_vram:
+                gpu, vram_bytes = _proc_gpu(want_gpu, need_pdh_vram)
+            if b_vram is not None:
+                vram_bytes = b_vram
+        temp = _gpu_temp() if p.show_temp else None
+
+        if ram_bytes is not None:
+            out.append(_size("RAM", ram_bytes, _total_ram()))
+        if want_gpu and gpu is not None:
+            out.append(_pct("GPU", gpu))
+        if want_vram and vram_bytes is not None:
+            total = b_vram_total if b_vram is not None else None
+            out.append(_size("VRAM", vram_bytes, total or _gpu_mem()[1], always_gb=True))
+    else:
+        ram = _sys_ram() if want_ram else None
+        gpu = _gpu_util() if want_gpu else None
+        used, total = _gpu_mem() if want_vram else (None, None)
+        vram = used / total if used is not None else None
+        temp = _gpu_temp() if p.show_temp else None
+
+        if ram is not None:
+            out.append(_pct("RAM", ram))
+        if gpu is not None:
+            out.append(_pct("GPU", gpu))
+        if vram is not None:
+            out.append(_pct("VRAM", vram))
+
+    if temp is not None:
+        out.append((f"TEMP {round(temp)}°", temp / 100.0))
     return [(text, max(0.0, min(1.0, f))) for text, f in out]
 
 
@@ -652,10 +667,7 @@ def draw_status(self, context):
     for text, factor in _display:
         sub = row.row(align=True)
         sub.ui_units_x = width
-        if hasattr(sub, "progress"):
-            sub.progress(factor=factor, type='BAR', text=text)
-        else:
-            sub.label(text=text)
+        sub.progress(factor=factor, type='BAR', text=text)
 
 
 # ---------------------------------------------------------------------------
@@ -665,7 +677,10 @@ def draw_status(self, context):
 def _apply_color_deferred():
     # Preferences/theme aren't fully available while add-ons register at startup
     try:
-        _apply_color()
+        p = _prefs()
+        if p is not None:
+            _capture_theme_color(p)
+            _apply_color(p)
     except Exception:
         pass
     return None
@@ -696,7 +711,3 @@ def unregister():
     bpy.utils.unregister_class(LIVESTATS_Preferences)
     _pdh_close()
     _nvml_shutdown()
-
-
-if __name__ == "__main__":
-    register()

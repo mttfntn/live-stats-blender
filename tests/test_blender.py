@@ -214,6 +214,39 @@ def test_colors_follow_source():
         assert theme_is(BLUE)
 
 
+def test_keeps_users_own_theme_color():
+    # Regression: enabling the add-on used to overwrite a custom progress color with Blender's blue.
+    m = mod()
+    p = reset_prefs()
+    red = (0.8, 0.1, 0.1, 1.0)
+    try:
+        bpy.context.preferences.themes[0].user_interface.wcol_progress.item = red
+        if hasattr(p, "pc_color_captured"):
+            p.pc_color_captured = False  # as on a first run
+        m._apply_color_deferred()        # what the startup timer runs
+        assert theme_is(red), "the theme's own color was overwritten"
+        assert all(abs(a - b) <= 1.01 / 255 for a, b in zip(p.color_pc, red))
+        with with_fakes():
+            p.source = 'BLENDER'
+            p.source = 'SYSTEM'
+        assert theme_is(red), "switching back should restore the user's color"
+    finally:
+        p.color_pc = BLUE
+        bpy.context.preferences.themes[0].user_interface.wcol_progress.item = BLUE
+
+
+def test_unchanged_color_does_not_dirty_preferences():
+    # Regression: theme colors are 8-bit, so an exact comparison always "changed" and rewrote the
+    # theme, marking the preferences as modified (saved again on quit with auto-save).
+    m = mod()
+    reset_prefs()
+    prefs_ = bpy.context.preferences
+    m._apply_color()
+    prefs_.is_dirty = False
+    m._apply_color()
+    assert not prefs_.is_dirty
+
+
 def test_toggle_operator():
     p = reset_prefs()
     with with_fakes():
